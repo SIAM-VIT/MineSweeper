@@ -1,7 +1,19 @@
+"""Match state and the rules that change it.
+
+A match always has exactly six players. Each one starts on a fixed tile, placed on a hexagon
+around the origin. Nobody joins later and nobody gets a random start.
+
+Each public command returns the events it produced. Every event is also appended to
+`Match.events`, so the runtime can read the log even when a command raises RuleViolation.
+An event with `to` set is private to one player. An event with `to=None` goes to everyone.
+"""
+
 from __future__ import annotations
+
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any, Literal
+
 from .clock import Clock
 from .hexgrid import Cell, board_cells, distance, neighbors, ring_corners, within
 from .questions import Question, check_answer, make_question
@@ -13,6 +25,8 @@ PLAYERS_PER_MATCH = 6
 
 
 class RuleViolation(Exception):
+    """A command was refused. `code` is stable and safe to send to clients."""
+
     def __init__(self, code: str) -> None:
         super().__init__(code)
         self.code = code
