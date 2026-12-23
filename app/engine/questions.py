@@ -5,7 +5,9 @@ A real generator replaces `make_question`. It already receives the inputs it nee
 """
 
 from __future__ import annotations
+
 from dataclasses import dataclass
+
 from .hexgrid import Cell
 from .rules import DIFFICULTIES
 

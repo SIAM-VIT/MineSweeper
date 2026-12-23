@@ -1,4 +1,7 @@
+"""Hex grid in axial coordinates (q, r). Pure functions, no I/O."""
+
 from __future__ import annotations
+
 Cell = tuple[int, int]
 
 _DIRECTIONS: tuple[Cell, ...] = ((1, 0), (1, -1), (0, -1), (-1, 0), (-1, 1), (0, 1))
