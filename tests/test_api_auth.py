@@ -1,3 +1,5 @@
+"""End to end: register, login, limits and browser origins, on PostgreSQL."""
+
 from collections.abc import AsyncIterator
 
 import httpx

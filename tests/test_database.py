@@ -1,4 +1,4 @@
-"""Stages 2.2 to 2.4 against a real PostgreSQL: repository, writer and stored replay."""
+"""Repository, writer and stored replay, against a real PostgreSQL."""
 
 import pytest
 from sqlalchemy.exc import IntegrityError
@@ -100,7 +100,7 @@ async def test_duplicate_sequence_number_is_refused(engine: AsyncEngine) -> None
 
 
 async def test_stored_match_replays_to_the_live_state(engine: AsyncEngine) -> None:
-    """Stage 2.4 exit criterion, against the database: the stored log replays exactly."""
+    """The stored log replays exactly, checked against the database."""
     live, cmds = _session(11)
     await _players_and_match(engine)
     async with engine.begin() as conn:
@@ -132,8 +132,8 @@ async def test_writer_stores_queued_records_in_the_database(engine: AsyncEngine)
 
 
 async def test_writer_survives_an_unreachable_database_and_recovers(engine: AsyncEngine) -> None:
-    """Stage 2.3 exit criterion. Port 1 has no server, so every write fails with a real
-    connection error. Writes then go to the working database again."""
+    """Port 1 has no server, so every write fails with a real connection error.
+    Writes then go to the working database again."""
     await _players_and_match(engine)
     dead = create_async_engine(
         "postgresql+asyncpg://app:app@localhost:1/app_test", poolclass=NullPool

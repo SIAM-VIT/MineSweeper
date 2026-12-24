@@ -1,4 +1,4 @@
-"""Stage 2.3: batching, retry, queue cap, and flush on shutdown."""
+"""Batching, retry, queue cap, and flush on shutdown."""
 
 import asyncio
 

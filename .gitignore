@@ -1,9 +1,37 @@
+# Virtual environments
 .venv/
+venv/
+env/
+
+# Python cache
 __pycache__/
 *.pyc
+*.pyo
+
+# Environment variables
 .env
-.mypy_cache/
-.ruff_cache/
+.env.*
+!.env.example
+
+# Testing caches
 .pytest_cache/
 .hypothesis/
+.coverage
+htmlcov/
+
+# Linting and type-checking caches
+.mypy_cache/
+.ruff_cache/
+
+# Build artifacts
 *.egg-info/
+build/
+dist/
+
+# IDE
+.idea/
+.vscode/
+
+# OS files
+.DS_Store
+Thumbs.db
