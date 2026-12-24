@@ -2,18 +2,20 @@
 
 The runtime records each command it receives, with the clock time it was applied at. Replaying
 the same commands on a match built from the same seed, players, config and start time gives the
-same state and the same events. Commands the engine rejected are replayed too, and rejected
-again, so the replay ends in the same state.
+same state and the same events. Commands that were refused live are refused again on replay.
 """
 
 from __future__ import annotations
 
-import contextlib
+import logging
 from dataclasses import dataclass, field
 from typing import Any
 
+from .clock import Clock
 from .match import Event, Match, RuleViolation
 from .rules import RulesConfig
+
+log = logging.getLogger(__name__)
 
 KINDS = ("select_cell", "submit_answer", "cancel_attempt", "disconnect", "record_rtt", "tick")
 
@@ -26,12 +28,15 @@ class Command:
     args: dict[str, Any] = field(default_factory=dict)
 
 
-class ReplayClock:
+class SwitchClock:
+    """Stored times while a match is rebuilt, then the live clock once `live` is set."""
+
     def __init__(self, start_ms: int) -> None:
         self.t = start_ms
+        self.live: Clock | None = None
 
     def now_ms(self) -> int:
-        return self.t
+        return self.t if self.live is None else self.live.now_ms()
 
 
 def apply(match: Match, cmd: Command) -> list[Event]:
@@ -53,6 +58,28 @@ def apply(match: Match, cmd: Command) -> list[Event]:
     raise ValueError(f"unknown command kind: {cmd.kind!r}")
 
 
+def rebuild(
+    seed: str,
+    config: RulesConfig,
+    player_ids: list[str],
+    started_at_ms: int,
+    commands: list[Command],
+) -> tuple[Match, SwitchClock]:
+    """Rebuild a match from its log. Returns the match and its clock, still on stored times."""
+    clock = SwitchClock(started_at_ms)
+    match = Match(seed, config, clock, player_ids)
+    for cmd in commands:
+        clock.t = cmd.at_ms
+        try:
+            apply(match, cmd)
+        except RuleViolation:
+            continue  # refused live as well, so refused again here
+        except Exception:
+            # The live runtime logs and skips a command that fails like this. Do the same.
+            log.exception("replayed command failed; skipped", extra={"match_id": seed})
+    return match, clock
+
+
 def replay(
     seed: str,
     config: RulesConfig,
@@ -60,10 +87,5 @@ def replay(
     started_at_ms: int,
     commands: list[Command],
 ) -> Match:
-    clock = ReplayClock(started_at_ms)
-    match = Match(seed, config, clock, player_ids)
-    for cmd in commands:
-        clock.t = cmd.at_ms
-        with contextlib.suppress(RuleViolation):
-            apply(match, cmd)
+    match, _ = rebuild(seed, config, player_ids, started_at_ms, commands)
     return match

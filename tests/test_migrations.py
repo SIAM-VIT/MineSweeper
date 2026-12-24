@@ -1,4 +1,4 @@
-"""Stage 2.1: migrations apply to an empty database, match the models, and roll back."""
+"""Migrations apply to an empty database, match the models, and roll back."""
 
 import asyncio
 

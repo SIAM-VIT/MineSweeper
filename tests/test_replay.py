@@ -1,4 +1,4 @@
-"""Stage 2.4: a recorded match replays into exactly the same state and events."""
+"""A recorded match replays into exactly the same state and events."""
 
 import contextlib
 import random

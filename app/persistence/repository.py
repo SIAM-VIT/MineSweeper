@@ -1,9 +1,15 @@
+"""Every SQL statement for the game lives here.
+
+Functions take a connection that the caller has put inside a transaction, so the caller
+decides when to commit.
+"""
+
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass
 
-from sqlalchemy import insert, select
+from sqlalchemy import insert, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
@@ -178,3 +184,14 @@ def make_event_sink(engine: AsyncEngine) -> Callable[[list[EventRecord]], Awaita
             await append_events(conn, batch)
 
     return sink
+
+
+async def set_match_status(conn: AsyncConnection, match_id: str, status: str) -> None:
+    await conn.execute(update(matches).where(matches.c.id == match_id).values(status=status))
+
+
+async def running_match_ids(conn: AsyncConnection) -> list[str]:
+    rows = await conn.execute(
+        select(matches.c.id).where(matches.c.status == "running").order_by(matches.c.created_at)
+    )
+    return list(rows.scalars())
