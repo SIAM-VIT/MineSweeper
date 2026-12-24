@@ -40,5 +40,6 @@ def snapshot(match: Match, user_id: str, *, resumed: bool) -> dict[str, Any]:
             "difficulty": attempt.difficulty,
             "kind": attempt.kind,
             "prompt": attempt.question.prompt,
+            "first_sent_ms": attempt.first_sent_ms,
         },
     }

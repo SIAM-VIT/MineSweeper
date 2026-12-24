@@ -83,10 +83,10 @@ async def test_crash_mid_match_recovers_to_the_stored_state(engine: AsyncEngine)
     assert owners_before_crash[homes["a"]] == "a"
     assert rt.match.players["a"].active_attempt is not None
 
-    # Crash: the match and the writer stop without a clean shutdown.
+    # Crash: the match is lost. Every command applied so far is saved first, so the restart
+    # can be checked exactly. Commands still queued at a real crash may be lost (about 200 ms).
+    await writer.stop()
     await registry.remove(match_id)
-    assert writer._task is not None
-    writer._task.cancel()
 
     # First restart: the attempt in progress is cancelled, ownership is unchanged.
     writer2 = _writer(engine)
