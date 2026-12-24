@@ -34,16 +34,22 @@ class MatchRegistry:
         self._clock = clock
         self._config = config or RulesConfig()
         self._runtimes: dict[str, MatchRuntime] = {}
+        self._match_of_user: dict[str, str] = {}
 
     def get(self, match_id: str) -> MatchRuntime | None:
         return self._runtimes.get(match_id)
 
-    def ids(self) -> list[str]:
-        return list(self._runtimes)
+    def match_for_user(self, user_id: str) -> str | None:
+        return self._match_of_user.get(user_id)
 
-    async def create(self, player_ids: list[str]) -> str:
-        """Start a match with exactly six players. Refuses any other count."""
-        match_id = uuid4().hex
+    def active_count(self) -> int:
+        return sum(1 for runtime in self._runtimes.values() if runtime.status == "running")
+
+    async def create(self, player_ids: list[str], match_id: str | None = None) -> str:
+        """Start a match with exactly six players. The id is given by the lobby, or made here."""
+        match_id = match_id or uuid4().hex
+        if match_id in self._runtimes:
+            raise ValueError(f"match {match_id} already exists")
         seed = uuid4().hex
         match = Match(seed, self._config, self._clock, player_ids)  # checks the player count
         started_at = match.end_at_ms - self._config.match_duration_ms
@@ -65,6 +71,9 @@ class MatchRegistry:
         runtime = self._runtimes.pop(match_id, None)
         if runtime is None:
             return False
+        for user_id in runtime.match.players:
+            if self._match_of_user.get(user_id) == match_id:
+                del self._match_of_user[user_id]
         await runtime.stop()
         return True
 
@@ -118,6 +127,8 @@ class MatchRegistry:
 
     def _activate(self, match_id: str, runtime: MatchRuntime) -> None:
         self._runtimes[match_id] = runtime
+        for user_id in runtime.match.players:
+            self._match_of_user[user_id] = match_id
         runtime.start()
 
     async def _set_status(self, match_id: str, status: str) -> None:

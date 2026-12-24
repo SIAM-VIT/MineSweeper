@@ -24,6 +24,7 @@ log = logging.getLogger(__name__)
 
 SYSTEM_USER = "system"
 DEFAULT_MAX_PENDING = 1_000
+SETTLE_TIMEOUT_SECONDS = 2.0
 DEFAULT_MAX_OUTBOUND = 200
 
 
@@ -76,8 +77,23 @@ class MatchRuntime:
         self._deliver(sub, self.snapshot_for(user_id))
         return sub
 
-    def unsubscribe(self, user_id: str) -> None:
-        self._subscribers.pop(user_id, None)
+    def detach(self, sub: Subscriber) -> None:
+        """Disconnect a player. Only the current subscriber counts, so a replaced one is ignored.
+
+        A disconnect voids the player's attempt in progress, and it is queued before any newer
+        subscriber can send commands.
+        """
+        if self._subscribers.get(sub.user_id) is sub:
+            del self._subscribers[sub.user_id]
+            self.submit("disconnect", sub.user_id, {})
+
+    async def settled(self) -> None:
+        """Wait until the commands already queued have been applied, so a snapshot is current."""
+        if self.status != "running":
+            return
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(SETTLE_TIMEOUT_SECONDS):
+                await self._queue.join()
 
     def submit(self, kind: str, user_id: str, args: dict[str, Any]) -> bool:
         """Queue a command. Returns False when the queue is full; the command is then refused."""
@@ -111,7 +127,11 @@ class MatchRuntime:
     async def _run(self) -> None:
         try:
             while self.status == "running":
-                self._handle(await self._queue.get())
+                pending = await self._queue.get()
+                try:
+                    self._handle(pending)
+                finally:
+                    self._queue.task_done()
         except Exception:
             # Unrecoverable: a bug in the match loop itself, not in one command.
             log.exception(
@@ -145,8 +165,8 @@ class MatchRuntime:
     def _handle(self, pending: _Pending) -> None:
         at = self.match.clock.now_ms()
         args = dict(pending.args)
-        if pending.kind == "submit_answer":
-            args["received_ms"] = at
+        if pending.kind == "submit_answer" and "received_ms" not in args:
+            args["received_ms"] = at  # set on receipt by the gateway when it is sent
         cmd = Command(at_ms=at, kind=pending.kind, user_id=pending.user_id, args=args)
 
         if not self._writer.submit(EventRecord(self.match_id, self._next_seq, cmd)):

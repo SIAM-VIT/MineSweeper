@@ -42,6 +42,12 @@ class Settings(BaseSettings):
     event_flush_interval_ms: int = Field(default=200, ge=10)
     event_write_retries: int = Field(default=3, ge=0)
 
+    # WebSocket gateway: auth time limit, largest message, messages per second and ping interval
+    ws_auth_timeout_seconds: float = Field(default=5.0, gt=0)
+    ws_max_message_bytes: int = Field(default=4096, ge=256)
+    ws_messages_per_second: int = Field(default=20, ge=1)
+    ws_ping_interval_seconds: float = Field(default=2.0, gt=0)
+
     @field_validator("jwt_secret")
     @classmethod
     def _secret_is_long_enough(cls, value: SecretStr) -> SecretStr:
