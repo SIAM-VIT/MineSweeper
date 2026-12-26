@@ -13,6 +13,8 @@ import logging
 from collections import deque
 from collections.abc import Awaitable, Callable
 
+from app.core.alerts import alert
+
 log = logging.getLogger(__name__)
 
 
@@ -37,6 +39,7 @@ class EventWriter[T]:
         self._retry_backoff_s = retry_backoff_s
         self._sleep = sleep
         self._stopping = False
+        self._flush_lock = asyncio.Lock()
         self._task: asyncio.Task[None] | None = None
         self.refused = 0
         self.failed_batches = 0
@@ -54,11 +57,17 @@ class EventWriter[T]:
         return len(self._queue)
 
     async def flush(self) -> None:
-        """Write everything queued, in batches. Never raises: failures are logged and counted."""
-        while self._queue:
-            size = min(self._batch_size, len(self._queue))
-            batch = [self._queue.popleft() for _ in range(size)]
-            await self._write(batch)
+        """Write everything queued, in batches. Never raises: failures are logged and counted.
+
+        Flushes are serialised. A caller that finds the queue empty still waits for a batch
+        another flush is writing, so when this returns, every record submitted before the call
+        has been written or counted as failed.
+        """
+        async with self._flush_lock:
+            while self._queue:
+                size = min(self._batch_size, len(self._queue))
+                batch = [self._queue.popleft() for _ in range(size)]
+                await self._write(batch)
 
     def start(self) -> None:
         self._task = asyncio.create_task(self._run())
@@ -92,4 +101,4 @@ class EventWriter[T]:
                 delay *= 2
         self.failed_batches += 1
         self.failed_records += len(batch)
-        log.error("event batch dropped after retries", extra={"records": len(batch)})
+        alert("event_batch_dropped", records=len(batch))

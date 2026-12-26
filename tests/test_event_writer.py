@@ -116,3 +116,27 @@ async def test_background_task_writes_and_stop_flushes_the_rest() -> None:
     await writer.stop()
     assert [x for batch in sink.batches for x in batch] == [1, 2]
     assert writer.pending() == 0
+
+
+async def test_flush_waits_for_a_batch_another_flush_is_writing() -> None:
+    written: list[object] = []
+    gate = asyncio.Event()
+
+    async def slow_sink(batch: list[object]) -> None:
+        await gate.wait()
+        written.extend(batch)
+
+    writer: EventWriter[object] = EventWriter(
+        slow_sink, max_queue=10, batch_size=5, flush_interval_s=60, max_retries=0
+    )
+    writer.submit("record")
+    first = asyncio.create_task(writer.flush())  # takes the record out of the queue
+    await asyncio.sleep(0)
+    second = asyncio.create_task(writer.flush())  # the queue is empty now
+    await asyncio.sleep(0.01)
+    assert not second.done(), "flush returned while a batch was still being written"
+
+    gate.set()
+    await asyncio.wait_for(second, timeout=2)
+    await first
+    assert written == ["record"]

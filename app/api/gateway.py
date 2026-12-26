@@ -9,6 +9,7 @@ import time
 from fastapi import APIRouter, WebSocket
 
 from app.core.config import Settings
+from app.core.metrics import Metrics
 from app.gateway.connection import Connection
 from app.gateway.limits import MessageRateLimiter
 from app.gateway.protocol import (
@@ -109,11 +110,13 @@ async def _receive_loop(
 ) -> None:
     """Handle client messages. A bad message is answered, not fatal. Excess is dropped."""
     last_notice = float("-inf")
+    metrics: Metrics = websocket.app.state.metrics
     while not conn.closed.is_set():
         message = await websocket.receive()
         if message["type"] == "websocket.disconnect":
             return
         if not limiter.allow():
+            metrics.inc("messages_rate_limited_total")
             if time.monotonic() - last_notice >= NOTICE_INTERVAL_SECONDS:
                 conn.send({"seq": None, "type": "notice", "code": "rate_limited"})
                 last_notice = time.monotonic()

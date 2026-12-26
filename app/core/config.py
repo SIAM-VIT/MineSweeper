@@ -48,11 +48,27 @@ class Settings(BaseSettings):
     ws_messages_per_second: int = Field(default=20, ge=1)
     ws_ping_interval_seconds: float = Field(default=2.0, gt=0)
 
+    # Operations
+    # /metrics is switched off unless this token is set. It must be at least 32 characters.
+    metrics_token: SecretStr | None = None
+    loop_lag_alert_ms: float = Field(default=200.0, gt=0)
+    # Finished matches stay in memory this long for quick reads, then are read from the database
+    finished_match_retention_seconds: float = Field(default=300.0, gt=0)
+    # Length of each match in seconds. Unset uses the engine default. Used by load tests.
+    match_duration_seconds: int | None = Field(default=None, ge=1)
+
     @field_validator("jwt_secret")
     @classmethod
     def _secret_is_long_enough(cls, value: SecretStr) -> SecretStr:
         if len(value.get_secret_value()) < MIN_SECRET_LENGTH:
             raise ValueError(f"APP_JWT_SECRET must be at least {MIN_SECRET_LENGTH} characters")
+        return value
+
+    @field_validator("metrics_token")
+    @classmethod
+    def _metrics_token_is_long_enough(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and len(value.get_secret_value()) < MIN_SECRET_LENGTH:
+            raise ValueError(f"APP_METRICS_TOKEN must be at least {MIN_SECRET_LENGTH} characters")
         return value
 
 

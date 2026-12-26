@@ -53,6 +53,9 @@ class Connection:
             return False
         return True
 
+    def queued(self) -> int:
+        return self._queue.qsize()
+
     def stop(self, code: int = CLOSE_NORMAL, reason: str = "") -> None:
         """Stop sending and start closing the socket. Returns at once; safe to call twice."""
         if self._stopped:

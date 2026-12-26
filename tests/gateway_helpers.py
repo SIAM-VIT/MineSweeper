@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 from uuid import uuid4
 
@@ -48,3 +49,12 @@ class FakeRegistry:
 
     def active_count(self) -> int:
         return sum(1 for rt in self._runtimes.values() if rt.status == "running")
+
+    def loaded_count(self) -> int:
+        return len(self._runtimes)
+
+    async def stored_view(self, match_id: str) -> None:
+        return None
+
+    async def evict_loop(self, retention_s: float, every_s: float = 30.0) -> None:
+        await asyncio.Event().wait()
