@@ -4,6 +4,7 @@ Login gives the same answer for an unknown username and a wrong password, so the
 not reveal which usernames exist. Passwords are never returned or logged.
 """
 
+import asyncio
 import time
 from typing import Literal
 from uuid import uuid4
@@ -73,7 +74,9 @@ async def register(body: Credentials, request: Request) -> RegisteredUser:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     user_id = uuid4().hex
-    password_hash = hash_password(body.password)
+    # Hashing takes tens of milliseconds of CPU. Run it in a worker thread so the event loop
+    # keeps serving matches meanwhile.
+    password_hash = await asyncio.to_thread(hash_password, body.password)
     async with _engine(request).begin() as conn:
         try:
             await create_user(conn, user_id, body.username, password_hash)
@@ -90,9 +93,9 @@ async def login(body: Credentials, request: Request) -> Token:
     async with _engine(request).connect() as conn:
         user = await get_user_by_username(conn, body.username)
     if user is None:
-        verify_password(_DUMMY_HASH, body.password)
+        await asyncio.to_thread(verify_password, _DUMMY_HASH, body.password)
         raise HTTPException(status_code=401, detail=_BAD_LOGIN)
-    if not verify_password(user.password_hash, body.password):
+    if not await asyncio.to_thread(verify_password, user.password_hash, body.password):
         raise HTTPException(status_code=401, detail=_BAD_LOGIN)
 
     settings = request.app.state.settings

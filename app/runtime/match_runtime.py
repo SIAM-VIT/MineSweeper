@@ -14,10 +14,13 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
+from app.core.alerts import alert
+from app.core.metrics import Metrics
 from app.engine.match import Event, Match, RuleViolation
 from app.engine.replay import Command, apply
 from app.persistence.event_writer import EventWriter
 from app.persistence.repository import EventRecord
+from app.runtime.clock import PinnedClock
 from app.runtime.snapshot import snapshot
 
 log = logging.getLogger(__name__)
@@ -26,6 +29,8 @@ SYSTEM_USER = "system"
 DEFAULT_MAX_PENDING = 1_000
 SETTLE_TIMEOUT_SECONDS = 2.0
 DEFAULT_MAX_OUTBOUND = 200
+# Internal errors in one match are logged per command. This many raises an alert.
+MATCH_ERROR_ALERT_AT = 5
 
 
 @dataclass(eq=False)
@@ -53,6 +58,7 @@ class MatchRuntime:
         set_status: Callable[[str], Awaitable[None]],
         resumed: bool = False,
         max_pending: int = DEFAULT_MAX_PENDING,
+        metrics: Metrics | None = None,
     ) -> None:
         self.match = match
         self.match_id = match_id
@@ -65,6 +71,12 @@ class MatchRuntime:
         self._subscribers: dict[str, Subscriber] = {}
         self._task: asyncio.Task[None] | None = None
         self._timer: asyncio.Task[None] | None = None
+        self._metrics = Metrics() if metrics is None else metrics
+        self._clock = PinnedClock(match.clock)
+        match.clock = self._clock
+        self._internal_errors = 0
+        # Events before this index were already sent (or came from a replay before a restart).
+        self._routed = len(match.events)
 
     # ----- players ---------------------------------------------------------
 
@@ -158,7 +170,16 @@ class MatchRuntime:
         if self.status == "aborted":
             for sub in list(self._subscribers.values()):
                 self._deliver(sub, {"seq": None, "type": "match_aborted"})
-        await self._set_status(self.status)
+        try:
+            await self._set_status(self.status)
+        except Exception:
+            # The match is over either way. The status is kept in memory and logged for recovery.
+            log.exception(
+                "could not save match status",
+                extra={"match_id": self.match_id, "status": self.status},
+            )
+            alert("match_status_not_saved", match_id=self.match_id)
+            raise
 
     # ----- one command -----------------------------------------------------
 
@@ -174,21 +195,39 @@ class MatchRuntime:
             return
         self._next_seq += 1
 
+        self._clock.pin(at)  # the rules see the stored time, as a replay will
         try:
-            events = apply(self.match, cmd)
+            apply(self.match, cmd)
         except RuleViolation as exc:
             self._reject(cmd, exc.code)
-            return
         except Exception:
             # One bad command must not stop the match. Replay skips it the same way.
             log.exception("command failed; rejected", extra={"match_id": self.match_id})
+            self._internal_errors += 1
+            if self._internal_errors == MATCH_ERROR_ALERT_AT:
+                alert("repeated_match_errors", match_id=self.match_id)
             self._reject(cmd, "internal_error")
-            return
+        finally:
+            self._clock.unpin()
+        self._route_pending()
 
-        for event in events:
+    def _route_pending(self) -> None:
+        """Send every engine event that has not been sent yet.
+
+        A refused command can still end the match: the engine checks the clock first. Those
+        events come back with the refusal, so they are read from the engine's own log rather
+        than from the return value of `apply`.
+        """
+        self._sync_status()
+        events = self.match.events
+        while self._routed < len(events):
+            event = events[self._routed]
+            self._routed += 1
             self._route(event)
-        if any(e.type == "match_end" for e in events):
-            self.status = "ended"
+
+    def _sync_status(self) -> None:
+        if self.status == "running" and self.match.status != "running":
+            self.status = self.match.status
 
     # ----- routing ---------------------------------------------------------
 
@@ -203,6 +242,7 @@ class MatchRuntime:
             self._deliver(sub, msg)
 
     def _reject(self, cmd: Command, code: str) -> None:
+        self._metrics.mark("rejected_commands")
         sub = self._subscribers.get(cmd.user_id)
         if sub is not None:
             self._deliver(sub, {"seq": None, "type": "rejected", "command": cmd.kind, "code": code})
@@ -214,6 +254,7 @@ class MatchRuntime:
             sub.queue.put_nowait(msg)
         except asyncio.QueueFull:
             sub.closed = True
+            self._metrics.inc("slow_players_disconnected_total")
             if self._subscribers.get(sub.user_id) is sub:
                 del self._subscribers[sub.user_id]
             log.warning(

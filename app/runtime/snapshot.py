@@ -4,6 +4,8 @@ from typing import Any
 
 from app.engine.match import Match
 
+FINISHED_STATUSES = frozenset({"ended", "aborted"})
+
 
 def snapshot(match: Match, user_id: str, *, resumed: bool) -> dict[str, Any]:
     now = match.clock.now_ms()
@@ -43,3 +45,18 @@ def snapshot(match: Match, user_id: str, *, resumed: bool) -> dict[str, Any]:
             "first_sent_ms": attempt.first_sent_ms,
         },
     }
+
+
+def match_results(match: Match) -> dict[str, Any]:
+    """Outcome and cell counts of a match. Callers show these only once it has finished."""
+    ending: dict[str, Any] = next(
+        (e.payload for e in reversed(match.events) if e.type == "match_end"), {}
+    )
+    results: dict[str, Any] = {
+        "outcome": ending.get("result", "aborted"),
+        "cells": {uid: match.owned_count(uid) for uid in match.players},
+    }
+    for key in ("winner", "tied"):
+        if key in ending:
+            results[key] = ending[key]
+    return results

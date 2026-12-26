@@ -1,7 +1,7 @@
 """Structured JSON logging.
 
-Every log line is one JSON object. Context fields (match_id, user_id) are included
-when a log call supplies them via `extra=`.
+Every log line is one JSON object. Fields passed via `extra=` (for example match_id,
+user_id or alert) are included as they are.
 """
 
 from __future__ import annotations
@@ -12,7 +12,11 @@ import sys
 from datetime import UTC, datetime
 from typing import Any
 
-CONTEXT_FIELDS = ("match_id", "user_id")
+# Attributes every LogRecord has. Anything else on a record was passed in via `extra=`.
+_STANDARD_ATTRIBUTES = frozenset(vars(logging.LogRecord("", 0, "", 0, "", None, None))) | {
+    "message",
+    "asctime",
+}
 
 
 class JsonFormatter(logging.Formatter):
@@ -23,9 +27,9 @@ class JsonFormatter(logging.Formatter):
             "logger": record.name,
             "message": record.getMessage(),
         }
-        for field in CONTEXT_FIELDS:
-            if hasattr(record, field):
-                payload[field] = getattr(record, field)
+        for key, value in vars(record).items():
+            if key not in _STANDARD_ATTRIBUTES and key not in payload:
+                payload[key] = value
         if record.exc_info:
             payload["exception"] = self.formatException(record.exc_info)
         return json.dumps(payload, default=str)

@@ -144,6 +144,20 @@ async def test_match_ends_on_time_with_no_input(made: Callable[..., Harness]) ->
     assert h.statuses == ["ended"]
 
 
+async def test_end_waits_for_the_match_clock_when_the_sleep_wakes_early(made) -> None:
+    clock = FakeClock(0)
+    h = made(clock=clock, duration_ms=200)
+    h.runtime.start()
+    sub = h.runtime.subscribe("a")
+    _drain(sub)
+    await asyncio.sleep(0.3)  # the timer wakes at 200 ms, but the match clock still reads 0
+    assert h.runtime.status == "running"
+    clock.advance(200)  # the clock now reaches the end time
+    end = await asyncio.wait_for(_next_of_type(sub, "match_end"), timeout=2)
+    assert end["result"] in {"winner", "tie", "draw"}
+    assert h.runtime.status == "ended"
+
+
 async def _next_of_type(sub: Subscriber, kind: str) -> dict[str, Any]:
     while True:
         msg = await sub.queue.get()

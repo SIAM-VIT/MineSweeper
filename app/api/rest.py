@@ -6,17 +6,18 @@ has finished.
 
 from __future__ import annotations
 
+import hmac
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 
-from app.engine.match import Match
 from app.runtime.lobby import SEATS, AlreadySeated, Lobby
+from app.runtime.snapshot import FINISHED_STATUSES, match_results
 from app.security.tokens import TokenError, verify_token
 
 router = APIRouter(tags=["rest"])
-FINISHED = frozenset({"ended", "aborted"})
 
 
 class LobbyEntry(BaseModel):
@@ -71,20 +72,6 @@ def _lobby(request: Request) -> Lobby:
     return lobby
 
 
-def _results(match: Match) -> dict[str, Any]:
-    ending: dict[str, Any] = next(
-        (e.payload for e in reversed(match.events) if e.type == "match_end"), {}
-    )
-    results: dict[str, Any] = {
-        "outcome": ending.get("result", "aborted"),
-        "cells": {uid: match.owned_count(uid) for uid in match.players},
-    }
-    for key in ("winner", "tied"):
-        if key in ending:
-            results[key] = ending[key]
-    return results
-
-
 @router.get("/lobby", response_model=LobbyList)
 async def list_lobby(request: Request) -> LobbyList:
     rooms = _lobby(request).listing()
@@ -120,11 +107,20 @@ async def match_info(match_id: str, request: Request) -> MatchView:
             match_id=match_id,
             status=status,
             players=list(runtime.match.players),
-            results=_results(runtime.match) if status in FINISHED else None,
+            results=match_results(runtime.match) if status in FINISHED_STATUSES else None,
         )
     room = _lobby(request).room(match_id)
     if room is not None:
         return MatchView(match_id=match_id, status="filling", players=room.players, results=None)
+    stored = await request.app.state.registry.stored_view(match_id)
+    if stored is not None:
+        finished = stored.status in FINISHED_STATUSES
+        return MatchView(
+            match_id=match_id,
+            status=stored.status,
+            players=stored.players,
+            results=stored.results if finished else None,
+        )
     raise HTTPException(status_code=404, detail="match not found")
 
 
@@ -135,3 +131,19 @@ async def health(request: Request) -> Health:
         active_matches=request.app.state.registry.active_count(),
         connected_players=len(request.app.state.connections),
     )
+
+
+@router.get("/metrics", response_class=PlainTextResponse)
+async def metrics(request: Request) -> PlainTextResponse:
+    """Operational counters and gauges. Off unless APP_METRICS_TOKEN is set."""
+    token = request.app.state.settings.metrics_token
+    if token is None:
+        raise HTTPException(status_code=404, detail="not found")
+    scheme, _, presented = request.headers.get("authorization", "").partition(" ")
+    if scheme.lower() != "bearer" or not hmac.compare_digest(
+        presented.encode(), token.get_secret_value().encode()
+    ):
+        raise HTTPException(
+            status_code=401, detail="metrics token required", headers={"WWW-Authenticate": "Bearer"}
+        )
+    return PlainTextResponse(request.app.state.metrics.render())

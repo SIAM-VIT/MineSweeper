@@ -153,8 +153,8 @@ async def append_events(conn: AsyncConnection, records: list[EventRecord]) -> No
     )
 
 
-async def read_commands(conn: AsyncConnection, match_id: str) -> list[Command]:
-    """All commands of a match, in sequence order. Raises EventGapError on a missing seq."""
+async def read_event_records(conn: AsyncConnection, match_id: str) -> list[EventRecord]:
+    """All stored events of a match, in sequence order. Raises EventGapError on a missing seq."""
     rows = (
         await conn.execute(
             select(
@@ -168,12 +168,18 @@ async def read_commands(conn: AsyncConnection, match_id: str) -> list[Command]:
             .order_by(match_events.c.seq)
         )
     ).all()
-    commands: list[Command] = []
+    records: list[EventRecord] = []
     for expected, row in enumerate(rows, start=1):
         if row.seq != expected:
             raise EventGapError(f"match {match_id}: expected seq {expected}, found {row.seq}")
-        commands.append(Command(at_ms=row.at_ms, kind=row.kind, user_id=row.user_id, args=row.args))
-    return commands
+        command = Command(at_ms=row.at_ms, kind=row.kind, user_id=row.user_id, args=row.args)
+        records.append(EventRecord(match_id, row.seq, command))
+    return records
+
+
+async def read_commands(conn: AsyncConnection, match_id: str) -> list[Command]:
+    """All commands of a match, in sequence order. Raises EventGapError on a missing seq."""
+    return [r.command for r in await read_event_records(conn, match_id)]
 
 
 def make_event_sink(engine: AsyncEngine) -> Callable[[list[EventRecord]], Awaitable[None]]:
@@ -195,3 +201,27 @@ async def running_match_ids(conn: AsyncConnection) -> list[str]:
         select(matches.c.id).where(matches.c.status == "running").order_by(matches.c.created_at)
     )
     return list(rows.scalars())
+
+
+async def match_status(conn: AsyncConnection, match_id: str) -> str | None:
+    return (
+        await conn.execute(select(matches.c.status).where(matches.c.id == match_id))
+    ).scalar_one_or_none()
+
+
+async def finished_match_ids(conn: AsyncConnection) -> list[str]:
+    rows = await conn.execute(
+        select(matches.c.id)
+        .where(matches.c.status.in_(["ended", "aborted"]))
+        .order_by(matches.c.created_at)
+    )
+    return list(rows.scalars())
+
+
+async def get_users(conn: AsyncConnection, user_ids: list[str]) -> list[UserRecord]:
+    rows = await conn.execute(
+        select(users.c.id, users.c.username, users.c.password_hash)
+        .where(users.c.id.in_(user_ids))
+        .order_by(users.c.id)
+    )
+    return [UserRecord(r.id, r.username, r.password_hash) for r in rows]
