@@ -8,6 +8,7 @@ log in again. Treat an export file like the database itself.
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, TextIO
@@ -37,6 +38,13 @@ class ImportSummary:
     matches_skipped: int
 
 
+def _open_private(path: Path) -> TextIO:
+    """Create or truncate `path` so only its owner can read it. Password hashes are inside."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.chmod(path, 0o600)  # an existing file keeps its old mode through O_TRUNC
+    return os.fdopen(fd, "w", encoding="utf-8")
+
+
 def _write(out: TextIO, record: dict[str, Any]) -> None:
     out.write(json.dumps(record, separators=(",", ":")) + "\n")
 
@@ -45,7 +53,7 @@ async def export_finished(engine: AsyncEngine, path: Path) -> int:
     """Write every finished match to `path`. Returns the number of matches written."""
     exported = 0
     seen_users: set[str] = set()
-    with path.open("w", encoding="utf-8") as out:
+    with _open_private(path) as out:
         async with engine.connect() as conn:
             for match_id in await finished_match_ids(conn):
                 record = await load_match(conn, match_id)
