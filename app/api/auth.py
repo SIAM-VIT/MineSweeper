@@ -14,6 +14,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.persistence.repository import DuplicateUsername, create_user, get_user_by_username
+from app.security.client_ip import client_ip
 from app.security.credentials import (
     CredentialError,
     hash_password,
@@ -55,7 +56,7 @@ def _engine(request: Request) -> AsyncEngine:
 
 def _over_limit(request: Request, username: str) -> bool:
     """Count this attempt against its IP address and its account. True means refuse."""
-    ip = request.client.host if request.client else "unknown"
+    ip = client_ip(request)
     ip_limiter: RateLimiter = request.app.state.ip_limiter
     account_limiter: RateLimiter = request.app.state.account_limiter
     ip_ok = ip_limiter.allow(ip)

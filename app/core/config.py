@@ -9,10 +9,11 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 MIN_SECRET_LENGTH = 32
+DEFAULT_DATABASE_URL = "postgresql+asyncpg://app:app@localhost:5432/app"
 
 
 class Settings(BaseSettings):
@@ -22,10 +23,13 @@ class Settings(BaseSettings):
 
     # Infrastructure
     # Secret type: the password must not appear in logs, repr() or error messages.
-    database_url: SecretStr = SecretStr("postgresql+asyncpg://app:app@localhost:5432/app")
+    database_url: SecretStr = SecretStr(DEFAULT_DATABASE_URL)
     # Used only by the database tests. Must point at a database whose name ends in _test.
     test_database_url: SecretStr | None = None
     allowed_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
+    # Addresses of proxies in front of the app (JSON list). Their X-Forwarded-For header is
+    # trusted. Use ["*"] only when every request reaches the app through the proxy.
+    trusted_proxies: list[str] = Field(default_factory=list)
     log_level: str = "INFO"
 
     # Authentication (secret is required, no default)
@@ -63,6 +67,15 @@ class Settings(BaseSettings):
         if len(value.get_secret_value()) < MIN_SECRET_LENGTH:
             raise ValueError(f"APP_JWT_SECRET must be at least {MIN_SECRET_LENGTH} characters")
         return value
+
+    @model_validator(mode="after")
+    def _production_is_safe(self) -> Settings:
+        if self.environment == "production":
+            if self.database_url.get_secret_value() == DEFAULT_DATABASE_URL:
+                raise ValueError("APP_DATABASE_URL must be set in production")
+            if self.metrics_token is None:
+                raise ValueError("APP_METRICS_TOKEN must be set in production")
+        return self
 
     @field_validator("metrics_token")
     @classmethod
