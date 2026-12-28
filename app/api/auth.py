@@ -55,13 +55,13 @@ def _engine(request: Request) -> AsyncEngine:
 
 
 def _over_limit(request: Request, username: str) -> bool:
-    """Count this attempt against its IP address and its account. True means refuse."""
+    """Count this attempt against its IP address, then its account. True means refuse."""
     ip = client_ip(request)
     ip_limiter: RateLimiter = request.app.state.ip_limiter
     account_limiter: RateLimiter = request.app.state.account_limiter
-    ip_ok = ip_limiter.allow(ip)
-    account_ok = account_limiter.allow(username.lower())
-    return not (ip_ok and account_ok)
+    if not ip_limiter.allow(ip):
+        return True
+    return not account_limiter.allow(username.lower())
 
 
 @router.post("/register", status_code=201, response_model=RegisteredUser)
